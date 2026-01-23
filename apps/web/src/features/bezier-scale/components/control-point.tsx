@@ -51,10 +51,32 @@ interface HandleProps {
 
 function Handle({ pointX, pointY, handleX, handleY, type, onDragStart }: HandleProps) {
   const handleSize = 8;
+  // Zone de clic plus large pour faciliter l'interaction (invisible)
+  // Cette zone permet de cliquer facilement sur la ligne même si elle est longue
+  const CLICKABLE_LINE_WIDTH = 12;
+
+  const handleLinePointerDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    // Utiliser le même callback que pour le cercle - le mouvement sera identique
+    onDragStart?.(e);
+  };
 
   return (
     <g className={`handle handle-${type}`}>
-      {/* Ligne de la poignée */}
+      {/* Zone de clic invisible plus large sur la ligne */}
+      {/* Cette ligne invisible permet de draguer n'importe où sur la ligne */}
+      <line
+        x1={pointX}
+        y1={pointY}
+        x2={handleX}
+        y2={handleY}
+        stroke="transparent"
+        strokeWidth={CLICKABLE_LINE_WIDTH}
+        style={{ cursor: "pointer" }}
+        onPointerDown={handleLinePointerDown}
+      />
+      {/* Ligne de la poignée (visuelle) */}
+      {/* pointerEvents: "none" pour que les clics passent à travers vers la ligne invisible */}
       <line
         x1={pointX}
         y1={pointY}
@@ -63,8 +85,10 @@ function Handle({ pointX, pointY, handleX, handleY, type, onDragStart }: HandleP
         stroke={EDITOR_COLORS.handle}
         strokeWidth={HANDLE_STROKE_WIDTH}
         strokeDasharray="4 2"
+        style={{ pointerEvents: "none" }}
       />
       {/* Cercle de la poignée */}
+      {/* Le cercle reste cliquable pour ceux qui préfèrent cliquer directement dessus */}
       <circle
         cx={handleX}
         cy={handleY}

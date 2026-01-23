@@ -22,6 +22,11 @@ interface HandleDragState {
   startX: number;
   startY: number;
   pointPosition: { x: number; y: number };
+  // Position initiale de la poignée au début du drag
+  initialHandle: BezierHandle;
+  // Position initiale du curseur en coordonnées normalisées
+  startNormalizedX: number;
+  startNormalizedY: number;
 }
 
 interface UseDragHandleOptions {
@@ -65,7 +70,8 @@ export function useDragHandle({
     (event: PointerEvent) => {
       if (!dragState.current) return;
 
-      const { pointIndex, handleType, pointPosition } = dragState.current;
+      const { pointIndex, handleType, initialHandle, startNormalizedX, startNormalizedY } =
+        dragState.current;
 
       // Convertir clientX/clientY en coordonnées SVG relatives
       let svgX = event.clientX;
@@ -76,13 +82,17 @@ export function useDragHandle({
         svgY = event.clientY - rect.top;
       }
 
-      // Calculer la position actuelle en coordonnées normalisées
-      const currentX = unscaleX(svgX);
-      const currentY = unscaleY(svgY);
+      // Calculer la position actuelle du curseur en coordonnées normalisées
+      const currentNormalizedX = unscaleX(svgX);
+      const currentNormalizedY = unscaleY(svgY);
 
-      // Calculer l'offset par rapport au point de contrôle
-      let offsetX = currentX - pointPosition.x;
-      const offsetY = currentY - pointPosition.y;
+      // Calculer le delta de mouvement depuis le début du drag
+      const deltaX = currentNormalizedX - startNormalizedX;
+      const deltaY = currentNormalizedY - startNormalizedY;
+
+      // Appliquer le delta à la position initiale de la poignée
+      let offsetX = initialHandle.x + deltaX;
+      const offsetY = initialHandle.y + deltaY;
 
       // Contrainte de base sur X selon le type de poignée :
       // - handleIn doit avoir x <= 0 (pointe vers la gauche)
@@ -199,11 +209,27 @@ export function useDragHandle({
       // Capturer le pointeur
       capturePointer(event.target, event.pointerId);
 
-      // Récupérer la position du point de contrôle
+      // Récupérer la position du point de contrôle et de la poignée actuelle
       const curves = useBezierScaleStore.getState().curves;
       const point = curves[component].controlPoints[pointIndex];
 
       if (!point) return;
+
+      // Récupérer la poignée actuelle (position initiale)
+      const initialHandle: BezierHandle =
+        handleType === "in" ? { ...point.handleIn } : { ...point.handleOut };
+
+      // Convertir la position du curseur en coordonnées normalisées pour le point de départ
+      let svgX = event.clientX;
+      let svgY = event.clientY;
+      if (svgRef?.current) {
+        const rect = svgRef.current.getBoundingClientRect();
+        svgX = event.clientX - rect.left;
+        svgY = event.clientY - rect.top;
+      }
+
+      const startNormalizedX = unscaleX(svgX);
+      const startNormalizedY = unscaleY(svgY);
 
       dragState.current = {
         isDragging: true,
@@ -213,13 +239,16 @@ export function useDragHandle({
         startX: event.clientX,
         startY: event.clientY,
         pointPosition: { ...point.position },
+        initialHandle,
+        startNormalizedX,
+        startNormalizedY,
       };
 
       // Ajouter les listeners
       document.addEventListener("pointermove", handlePointerMove);
       document.addEventListener("pointerup", handlePointerUp);
     },
-    [component, handlePointerMove, handlePointerUp]
+    [component, handlePointerMove, handlePointerUp, svgRef, unscaleX, unscaleY]
   );
 
   return {
