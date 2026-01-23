@@ -488,12 +488,9 @@ export function isCurveWithinLimits(
 }
 
 /**
- * Calcule les ajustements nécessaires aux poignées voisines pour permettre un mouvement
- * Implémente le comportement "push" : quand on déplace une poignée, elle peut pousser
- * les poignées voisines pour faire de la place.
- *
- * IMPORTANT: Prend en compte la symétrie des poignées - quand on modifie handleIn,
- * handleOut est automatiquement mis à l'opposé (et vice versa).
+ * Calcule les ajustements nécessaires aux poignées voisines pour maintenir la monotonie
+ * Ne pousse que si nécessaire pour éviter les boucles (non-monotonie), pas pour éviter
+ * que les poignées se croisent ou que plusieurs points aient le même X.
  *
  * @param curve - Courbe actuelle
  * @param pointIndex - Index du point de contrôle
@@ -501,7 +498,7 @@ export function isCurveWithinLimits(
  * @param newHandle - Nouvelle position souhaitée de la poignée
  * @returns Les ajustements à appliquer aux autres poignées, ou null si pas nécessaire
  */
-export function calculateHandlePushAdjustments(
+export function calculateHandlePushForMonotonicity(
   curve: BezierCurve,
   pointIndex: number,
   handleType: "in" | "out",
@@ -518,104 +515,295 @@ export function calculateHandlePushAdjustments(
     newHandle: { x: number; y: number };
   }[] = [];
 
-  // Position absolue de la nouvelle poignée
-  const newHandleAbsX = point.position.x + newHandle.x;
-
-  // À cause de la symétrie, calculer aussi l'effet sur la poignée opposée
-  const symmetricHandle = { x: -newHandle.x, y: -newHandle.y };
-  const symmetricHandleAbsX = point.position.x + symmetricHandle.x;
-
   const isFirstPoint = pointIndex === 0;
   const isLastPoint = pointIndex === controlPoints.length - 1;
 
+  // Calculer la poignée opposée avec symétrie (comme dans le store)
+  const isEndPoint = isFirstPoint || isLastPoint;
+  let oppositeHandle: { x: number; y: number };
+  if (isEndPoint) {
+    // Points aux extrémités : pas de symétrie nécessaire
+    oppositeHandle = handleType === "in" ? point.handleOut : point.handleIn;
+  } else {
+    // Points intermédiaires : symétrie en direction
+    const normalizedLength = Math.sqrt(newHandle.x * newHandle.x + newHandle.y * newHandle.y);
+    if (normalizedLength === 0) {
+      oppositeHandle = handleType === "in" ? point.handleOut : point.handleIn;
+    } else {
+      const oppositeLength = Math.sqrt(
+        (handleType === "in" ? point.handleOut.x : point.handleIn.x) ** 2 +
+          (handleType === "in" ? point.handleOut.y : point.handleIn.y) ** 2
+      );
+      const dirX = newHandle.x / normalizedLength;
+      const dirY = newHandle.y / normalizedLength;
+      oppositeHandle = {
+        x: -dirX * oppositeLength,
+        y: -dirY * oppositeLength,
+      };
+    }
+  }
+
+  // Position absolue de la nouvelle poignée
+  const newHandleAbsX = point.position.x + newHandle.x;
+  const oppositeHandleAbsX = point.position.x + oppositeHandle.x;
+
   if (handleType === "out") {
-    // On déplace la poignée "out" (qui pointe vers la droite)
-    // Elle peut entrer en conflit avec la poignée "in" du point suivant
-    const nextPoint = controlPoints[pointIndex + 1];
-    if (nextPoint) {
-      const nextHandleInAbsX = nextPoint.position.x + nextPoint.handleIn.x;
+    // On déplace handleOut - vérifier le segment suivant [point, nextPoint]
+    if (!isLastPoint) {
+      const nextPoint = controlPoints[pointIndex + 1];
+      if (nextPoint) {
+        // Ignorer si les points ont le même X (pas de push dans ce cas)
+        if (Math.abs(point.position.x - nextPoint.position.x) < 1e-6) {
+          // Pas de push pour les points au même X
+        } else {
+          // Construire le segment avec la nouvelle poignée
+          const testSegmentMonotone = isSegmentMonotoneInX(
+            point.position.x,
+            newHandleAbsX,
+            nextPoint.position.x + nextPoint.handleIn.x,
+            nextPoint.position.x
+          );
 
-      // Si notre poignée dépasse la poignée du point suivant, on la pousse
-      if (newHandleAbsX > nextHandleInAbsX) {
-        const pushAmount = newHandleAbsX - nextHandleInAbsX + 0.01;
-        const newNextHandleInX = nextPoint.handleIn.x + pushAmount;
+          if (!testSegmentMonotone) {
+            // Le segment n'est plus monotone, il faut ajuster handleIn du point suivant
+            // Recherche binaire pour trouver le x minimal de handleIn qui restaure la monotonie
+            const currentHandleInX = nextPoint.handleIn.x;
+            let minX = currentHandleInX;
+            let maxX = 0; // handleIn.x doit être <= 0
+            let validX = currentHandleInX;
 
-        // Vérifier que la poignée poussée reste valide (handleIn doit être <= 0)
-        if (newNextHandleInX <= 0) {
-          adjustments.push({
-            pointIndex: pointIndex + 1,
-            handleType: "in",
-            newHandle: { x: newNextHandleInX, y: nextPoint.handleIn.y },
-          });
+            // Si le segment est déjà non-monotone avec la poignée actuelle, on ne peut rien faire
+            const currentSegmentMonotone = isSegmentMonotoneInX(
+              point.position.x,
+              point.position.x + point.handleOut.x,
+              nextPoint.position.x + currentHandleInX,
+              nextPoint.position.x
+            );
+
+            if (currentSegmentMonotone) {
+              // Recherche binaire pour trouver le x qui restaure la monotonie
+              for (let i = 0; i < 20; i++) {
+                const testX = (minX + maxX) / 2;
+                const testHandleInAbsX = nextPoint.position.x + testX;
+
+                const isMonotone = isSegmentMonotoneInX(
+                  point.position.x,
+                  newHandleAbsX,
+                  testHandleInAbsX,
+                  nextPoint.position.x
+                );
+
+                if (isMonotone) {
+                  validX = testX;
+                  maxX = testX; // Chercher plus proche de 0
+                } else {
+                  minX = testX; // Chercher plus loin de 0
+                }
+
+                if (Math.abs(maxX - minX) < 1e-6) break;
+              }
+
+              // Vérifier que la solution trouvée est valide (handleIn.x <= 0)
+              if (validX <= 0) {
+                adjustments.push({
+                  pointIndex: pointIndex + 1,
+                  handleType: "in",
+                  newHandle: { x: validX, y: nextPoint.handleIn.y },
+                });
+              }
+            }
+          }
         }
       }
     }
 
-    // Si ce n'est pas le premier point, la symétrie affecte handleIn
-    // qui pourrait entrer en conflit avec handleOut du point précédent
+    // Vérifier aussi le segment précédent si handleIn (symétrique) affecte [prevPoint, point]
     if (!isFirstPoint) {
       const prevPoint = controlPoints[pointIndex - 1];
       if (prevPoint) {
-        const prevHandleOutAbsX = prevPoint.position.x + prevPoint.handleOut.x;
+        // Ignorer si les points ont le même X
+        if (Math.abs(prevPoint.position.x - point.position.x) < 1e-6) {
+          // Pas de push pour les points au même X
+        } else {
+          const testSegmentMonotone = isSegmentMonotoneInX(
+            prevPoint.position.x,
+            prevPoint.position.x + prevPoint.handleOut.x,
+            oppositeHandleAbsX,
+            point.position.x
+          );
 
-        // La poignée symétrique (handleIn) pourrait être en conflit
-        if (symmetricHandleAbsX < prevHandleOutAbsX) {
-          const pushAmount = prevHandleOutAbsX - symmetricHandleAbsX + 0.01;
-          const newPrevHandleOutX = prevPoint.handleOut.x - pushAmount;
+          if (!testSegmentMonotone) {
+            // Ajuster handleOut du point précédent
+            const currentHandleOutX = prevPoint.handleOut.x;
+            let minX = 0; // handleOut.x doit être >= 0
+            let maxX = currentHandleOutX;
+            let validX = currentHandleOutX;
 
-          // Vérifier que la poignée poussée reste valide (handleOut doit être >= 0)
-          if (newPrevHandleOutX >= 0) {
-            adjustments.push({
-              pointIndex: pointIndex - 1,
-              handleType: "out",
-              newHandle: { x: newPrevHandleOutX, y: prevPoint.handleOut.y },
-            });
+            const currentSegmentMonotone = isSegmentMonotoneInX(
+              prevPoint.position.x,
+              prevPoint.position.x + currentHandleOutX,
+              point.position.x + point.handleIn.x,
+              point.position.x
+            );
+
+            if (currentSegmentMonotone) {
+              for (let i = 0; i < 20; i++) {
+                const testX = (minX + maxX) / 2;
+                const testHandleOutAbsX = prevPoint.position.x + testX;
+
+                const isMonotone = isSegmentMonotoneInX(
+                  prevPoint.position.x,
+                  testHandleOutAbsX,
+                  oppositeHandleAbsX,
+                  point.position.x
+                );
+
+                if (isMonotone) {
+                  validX = testX;
+                  minX = testX; // Chercher plus proche de 0
+                } else {
+                  maxX = testX; // Chercher plus loin de 0
+                }
+
+                if (Math.abs(maxX - minX) < 1e-6) break;
+              }
+
+              if (validX >= 0) {
+                adjustments.push({
+                  pointIndex: pointIndex - 1,
+                  handleType: "out",
+                  newHandle: { x: validX, y: prevPoint.handleOut.y },
+                });
+              }
+            }
           }
         }
       }
     }
   } else {
-    // On déplace la poignée "in" (qui pointe vers la gauche)
-    // Elle peut entrer en conflit avec la poignée "out" du point précédent
-    const prevPoint = controlPoints[pointIndex - 1];
-    if (prevPoint) {
-      const prevHandleOutAbsX = prevPoint.position.x + prevPoint.handleOut.x;
+    // On déplace handleIn - vérifier le segment précédent [prevPoint, point]
+    if (!isFirstPoint) {
+      const prevPoint = controlPoints[pointIndex - 1];
+      if (prevPoint) {
+        // Ignorer si les points ont le même X
+        if (Math.abs(prevPoint.position.x - point.position.x) < 1e-6) {
+          // Pas de push pour les points au même X
+        } else {
+          const testSegmentMonotone = isSegmentMonotoneInX(
+            prevPoint.position.x,
+            prevPoint.position.x + prevPoint.handleOut.x,
+            newHandleAbsX,
+            point.position.x
+          );
 
-      // Si notre poignée dépasse la poignée du point précédent, on la pousse
-      if (newHandleAbsX < prevHandleOutAbsX) {
-        const pushAmount = prevHandleOutAbsX - newHandleAbsX + 0.01;
-        const newPrevHandleOutX = prevPoint.handleOut.x - pushAmount;
+          if (!testSegmentMonotone) {
+            // Ajuster handleOut du point précédent
+            const currentHandleOutX = prevPoint.handleOut.x;
+            let minX = 0;
+            let maxX = currentHandleOutX;
+            let validX = currentHandleOutX;
 
-        // Vérifier que la poignée poussée reste valide (handleOut doit être >= 0)
-        if (newPrevHandleOutX >= 0) {
-          adjustments.push({
-            pointIndex: pointIndex - 1,
-            handleType: "out",
-            newHandle: { x: newPrevHandleOutX, y: prevPoint.handleOut.y },
-          });
+            const currentSegmentMonotone = isSegmentMonotoneInX(
+              prevPoint.position.x,
+              prevPoint.position.x + currentHandleOutX,
+              point.position.x + point.handleIn.x,
+              point.position.x
+            );
+
+            if (currentSegmentMonotone) {
+              for (let i = 0; i < 20; i++) {
+                const testX = (minX + maxX) / 2;
+                const testHandleOutAbsX = prevPoint.position.x + testX;
+
+                const isMonotone = isSegmentMonotoneInX(
+                  prevPoint.position.x,
+                  testHandleOutAbsX,
+                  newHandleAbsX,
+                  point.position.x
+                );
+
+                if (isMonotone) {
+                  validX = testX;
+                  minX = testX;
+                } else {
+                  maxX = testX;
+                }
+
+                if (Math.abs(maxX - minX) < 1e-6) break;
+              }
+
+              if (validX >= 0) {
+                adjustments.push({
+                  pointIndex: pointIndex - 1,
+                  handleType: "out",
+                  newHandle: { x: validX, y: prevPoint.handleOut.y },
+                });
+              }
+            }
+          }
         }
       }
     }
 
-    // Si ce n'est pas le dernier point, la symétrie affecte handleOut
-    // qui pourrait entrer en conflit avec handleIn du point suivant
+    // Vérifier aussi le segment suivant si handleOut (symétrique) affecte [point, nextPoint]
     if (!isLastPoint) {
       const nextPoint = controlPoints[pointIndex + 1];
       if (nextPoint) {
-        const nextHandleInAbsX = nextPoint.position.x + nextPoint.handleIn.x;
+        // Ignorer si les points ont le même X
+        if (Math.abs(point.position.x - nextPoint.position.x) < 1e-6) {
+          // Pas de push pour les points au même X
+        } else {
+          const testSegmentMonotone = isSegmentMonotoneInX(
+            point.position.x,
+            oppositeHandleAbsX,
+            nextPoint.position.x + nextPoint.handleIn.x,
+            nextPoint.position.x
+          );
 
-        // La poignée symétrique (handleOut) pourrait être en conflit
-        if (symmetricHandleAbsX > nextHandleInAbsX) {
-          const pushAmount = symmetricHandleAbsX - nextHandleInAbsX + 0.01;
-          const newNextHandleInX = nextPoint.handleIn.x + pushAmount;
+          if (!testSegmentMonotone) {
+            // Ajuster handleIn du point suivant
+            const currentHandleInX = nextPoint.handleIn.x;
+            let minX = currentHandleInX;
+            let maxX = 0;
+            let validX = currentHandleInX;
 
-          // Vérifier que la poignée poussée reste valide (handleIn doit être <= 0)
-          if (newNextHandleInX <= 0) {
-            adjustments.push({
-              pointIndex: pointIndex + 1,
-              handleType: "in",
-              newHandle: { x: newNextHandleInX, y: nextPoint.handleIn.y },
-            });
+            const currentSegmentMonotone = isSegmentMonotoneInX(
+              point.position.x,
+              point.position.x + point.handleOut.x,
+              nextPoint.position.x + currentHandleInX,
+              nextPoint.position.x
+            );
+
+            if (currentSegmentMonotone) {
+              for (let i = 0; i < 20; i++) {
+                const testX = (minX + maxX) / 2;
+                const testHandleInAbsX = nextPoint.position.x + testX;
+
+                const isMonotone = isSegmentMonotoneInX(
+                  point.position.x,
+                  oppositeHandleAbsX,
+                  testHandleInAbsX,
+                  nextPoint.position.x
+                );
+
+                if (isMonotone) {
+                  validX = testX;
+                  maxX = testX;
+                } else {
+                  minX = testX;
+                }
+
+                if (Math.abs(maxX - minX) < 1e-6) break;
+              }
+
+              if (validX <= 0) {
+                adjustments.push({
+                  pointIndex: pointIndex + 1,
+                  handleType: "in",
+                  newHandle: { x: validX, y: nextPoint.handleIn.y },
+                });
+              }
+            }
           }
         }
       }

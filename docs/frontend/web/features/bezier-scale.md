@@ -197,6 +197,23 @@ Affiche un point de contrôle avec ses poignées de Bézier.
 | `onPointDragStart`   | `(index: number, e: PointerEvent) => void`                      | Callback au début du drag          |
 | `onHandleDragStart`  | `(index: number, type: "in" \| "out", e: PointerEvent) => void` | Callback au drag d'une poignée     |
 
+**Comportement des poignées :**
+
+Les poignées de Bézier peuvent être déplacées librement avec les contraintes suivantes :
+
+- **Symétrie de direction** : Pour les points intermédiaires, les poignées `handleIn` et `handleOut` sont symétriques en direction (mais pas en longueur).
+- **Contraintes de base** :
+  - `handleIn.x <= 0` (pointe vers la gauche)
+  - `handleOut.x >= 0` (pointe vers la droite)
+- **Croisement autorisé** : Les poignées peuvent se croiser en X et plusieurs points peuvent avoir le même X sans restriction.
+- **Push automatique** : Le système applique un ajustement automatique des poignées voisines **uniquement** pour :
+  - Éviter les boucles (non-monotonie en X)
+  - Maintenir la courbe dans les limites Y (L, C, H)
+  - Maintenir la courbe dans les limites X [0, 1]
+- **Pas de push pour le même X** : Si deux points de contrôle ont le même X, aucune poignée n'est poussée automatiquement.
+
+Le push est calculé via `calculateHandlePushForMonotonicity` qui vérifie la monotonie de chaque segment affecté et ajuste uniquement les poignées nécessaires pour restaurer la monotonie.
+
 ---
 
 ### `SamplePointDisplay`

@@ -7,7 +7,7 @@ import { useCallback, useRef } from "react";
 import type { ColorComponent, HandleType, BezierHandle, CanvasDimensions } from "../types";
 import { createScalers } from "../components/bezier-canvas";
 import { useBezierScaleStore } from "../store/bezier-scale.store";
-import { constrainHandleToLimits, calculateHandlePushAdjustments } from "../utils/bezier";
+import { constrainHandleToLimits, calculateHandlePushForMonotonicity } from "../utils/bezier";
 import { capturePointer, releasePointer } from "../utils/dom";
 
 // =============================================================================
@@ -97,6 +97,7 @@ export function useDragHandle({
       let newHandle: BezierHandle = { x: offsetX, y: offsetY };
 
       // Vérifier si la nouvelle poignée fait sortir la courbe des limites
+      // La contrainte vérifie la monotonie (pas de boucles) et les limites Y/X
       const curves = useBezierScaleStore.getState().curves;
       const currentPoint = curves[component].controlPoints[pointIndex];
       const currentHandle = currentPoint
@@ -105,8 +106,9 @@ export function useDragHandle({
           : currentPoint.handleOut
         : undefined;
 
-      // D'abord, calculer si on doit "pousser" d'autres poignées pour faire de la place
-      const pushAdjustments = calculateHandlePushAdjustments(
+      // D'abord, calculer si on doit "pousser" d'autres poignées pour éviter les boucles
+      // Le push ne se fait que pour maintenir la monotonie, pas pour éviter que les poignées se croisent
+      const pushAdjustments = calculateHandlePushForMonotonicity(
         curves[component],
         pointIndex,
         handleType,

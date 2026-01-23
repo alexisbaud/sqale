@@ -9,6 +9,7 @@ export {
   roundToPrecision,
   isCurveWithinLimits,
   constrainHandleToLimits,
+  calculateHandlePushForMonotonicity,
   calculateColorPositions,
 } from "./bezier";
 
