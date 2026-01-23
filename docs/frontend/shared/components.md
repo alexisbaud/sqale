@@ -45,14 +45,14 @@ Bouton avec plusieurs variantes et tailles.
 
 | Prop        | Type                                               | Default     | Description            |
 | ----------- | -------------------------------------------------- | ----------- | ---------------------- |
-| `variant`   | `"primary" \| "secondary" \| "outline" \| "ghost"` | `"primary"` | Style visuel           |
+| `intent`    | `"primary" \| "secondary" \| "outline" \| "ghost"` | `"primary"` | Style visuel           |
 | `size`      | `"sm" \| "md" \| "lg"`                             | `"md"`      | Taille                 |
 | `className` | `string`                                           | —           | Classes additionnelles |
 | `...props`  | `ButtonHTMLAttributes`                             | —           | Props HTML standard    |
 
 ### Variantes
 
-#### `variant`
+#### `intent`
 
 | Valeur      | Description                    | Aperçu                          |
 | ----------- | ------------------------------ | ------------------------------- |
@@ -78,10 +78,10 @@ import { Button } from "@/components/ui";
 <Button>Cliquer</Button>
 
 // Variantes
-<Button variant="primary">Confirmer</Button>
-<Button variant="secondary">Annuler</Button>
-<Button variant="outline">Options</Button>
-<Button variant="ghost">Fermer</Button>
+<Button intent="primary">Confirmer</Button>
+<Button intent="secondary">Annuler</Button>
+<Button intent="outline">Options</Button>
+<Button intent="ghost">Fermer</Button>
 
 // Tailles
 <Button size="sm">Petit</Button>
@@ -89,7 +89,7 @@ import { Button } from "@/components/ui";
 <Button size="lg">Grand</Button>
 
 // Combiné
-<Button variant="outline" size="lg">
+<Button intent="outline" size="lg">
   Grande action secondaire
 </Button>
 
@@ -111,7 +111,7 @@ const buttonVariants = cva(
   "inline-flex items-center justify-center rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
-      variant: {
+      intent: {
         primary: "bg-primary-600 text-white hover:bg-primary-700",
         secondary: "bg-primary-100 text-primary-900 hover:bg-primary-200",
         outline: "border border-primary-300 bg-transparent hover:bg-primary-50",
@@ -124,7 +124,7 @@ const buttonVariants = cva(
       },
     },
     defaultVariants: {
-      variant: "primary",
+      intent: "primary",
       size: "md",
     },
   }
@@ -133,8 +133,8 @@ const buttonVariants = cva(
 interface ButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {}
 
-export function Button({ className, variant, size, ...props }: ButtonProps) {
-  return <button className={cn(buttonVariants({ variant, size, className }))} {...props} />;
+export function Button({ className, intent, size, ...props }: ButtonProps) {
+  return <button className={cn(buttonVariants({ intent, size, className }))} {...props} />;
 }
 ```
 

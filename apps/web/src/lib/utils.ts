@@ -6,6 +6,6 @@ import { twMerge } from "tailwind-merge";
  * Utilise clsx pour la logique conditionnelle et tailwind-merge
  * pour résoudre les conflits de classes.
  */
-export function cn(...inputs: ClassValue[]) {
+export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }

@@ -6,7 +6,7 @@ const buttonVariants = cva(
   "inline-flex items-center justify-center rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
-      variant: {
+      intent: {
         primary: "bg-primary-600 text-white hover:bg-primary-700",
         secondary: "bg-primary-100 text-primary-900 hover:bg-primary-200",
         outline: "border border-primary-300 bg-transparent hover:bg-primary-50",
@@ -19,7 +19,7 @@ const buttonVariants = cva(
       },
     },
     defaultVariants: {
-      variant: "primary",
+      intent: "primary",
       size: "md",
     },
   }
@@ -28,6 +28,6 @@ const buttonVariants = cva(
 interface ButtonProps
   extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {}
 
-export function Button({ className, variant, size, ...props }: ButtonProps) {
-  return <button className={cn(buttonVariants({ variant, size, className }))} {...props} />;
+export function Button({ className, intent, size, ...props }: ButtonProps) {
+  return <button className={cn(buttonVariants({ intent, size, className }))} {...props} />;
 }

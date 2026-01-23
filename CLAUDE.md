@@ -1,10 +1,9 @@
-# Règles et Contexte pour Assistant IA
-
-> Ce fichier configure le comportement de l'IA (Cursor, Claude Code) pour ce projet.
-> Pour Cursor : renommer en `.cursorrules` à la racine du projet.
-> Pour Claude Code : renommer en `CLAUDE.md` à la racine du projet.
-
 ---
+description:
+alwaysApply: true
+---
+
+# Règles et Contexte pour Assistant IA
 
 ## Identité et Rôle
 
