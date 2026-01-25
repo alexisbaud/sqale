@@ -1,4 +1,4 @@
-import type { ComponentLimits, CurveSet, ColorDefinition } from "./types";
+import type { ComponentLimits, CurveSet, ColorDefinition, ApcaConstraintColumn } from "./types";
 
 // =============================================================================
 // Limites des composantes de couleur
@@ -40,7 +40,7 @@ export const COMPONENT_LIMITS: Record<"L" | "C" | "H", ComponentLimits> = {
 export const MIN_COLORS = 2;
 
 /** Nombre maximum de couleurs dans l'échelle */
-export const MAX_COLORS = 30;
+export const MAX_COLORS = 32;
 
 /** Nombre minimum de points de contrôle par courbe */
 export const MIN_CONTROL_POINTS = 2;
@@ -198,3 +198,25 @@ export const COMPONENT_UNITS: Record<"L" | "C" | "H", string> = {
   C: "",
   H: "°",
 };
+
+// =============================================================================
+// Contraintes APCA
+// =============================================================================
+
+/** Nombre maximum de colonnes de contraintes APCA */
+export const MAX_APCA_CONSTRAINT_COLUMNS = 2;
+
+/** Nombre maximum de contraintes par couleur (1 par colonne) */
+export const MAX_CONSTRAINTS_PER_COLOR = 2;
+
+/** Nombre d'échantillons pour la résolution X */
+export const APCA_X_RESOLUTION_SAMPLES = 512;
+
+/** Tolérance pour considérer une contrainte APCA satisfaite */
+export const APCA_CONSTRAINT_TOLERANCE = 0.5;
+
+/** Colonnes de contraintes APCA par défaut (aucune) */
+export const DEFAULT_APCA_CONSTRAINT_COLUMNS: [
+  ApcaConstraintColumn | null,
+  ApcaConstraintColumn | null,
+] = [null, null];

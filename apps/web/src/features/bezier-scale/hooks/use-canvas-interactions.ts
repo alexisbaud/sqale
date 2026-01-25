@@ -80,7 +80,7 @@ export function useCanvasInteractions({
       // Démarrer le drag (utilise cpIndex pour manipuler controlPoints[cpIndex])
       startPointDrag(cpIndex, event);
     },
-    [setSelectedPoint, startPointDrag, component]
+    [setSelectedPoint, startPointDrag]
   );
 
   const handleHandleDragStart = useCallback(

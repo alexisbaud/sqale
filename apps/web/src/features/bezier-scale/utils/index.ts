@@ -34,7 +34,7 @@ export {
   validateHexForControlPoint,
 } from "./color";
 
-// APCA constraint utilities
+// APCA constraint utilities (legacy - adjusts L)
 export {
   findLForApca,
   resolveApcaConstraints,
@@ -42,6 +42,30 @@ export {
   getApcaRange,
 } from "./apca-constraint";
 export type { ApcaConstraintResult, FindLForApcaOptions } from "./apca-constraint";
+
+// APCA X constraint utilities (new - adjusts X position)
+export {
+  getOklchAtX,
+  getApcaAtX,
+  sampleCurveForApca,
+  findValidApcaRange,
+  findCrossingIntervals,
+  refineCrossing,
+  resolveXForSingleConstraint,
+  resolveXForDualConstraints,
+  resolveXConstraints,
+  isApcaReachableOnCurves,
+  // Segment-based approach (v2)
+  findValidSegments,
+  refineBoundary,
+  intersectSegments,
+  areSameSign,
+  // Positioning logic (Phase 2)
+  positionForSameSignConstraints,
+  positionForOppositeSignConstraints,
+  // API v2 with segments
+  resolveXConstraintsWithSegments,
+} from "./apca-x-constraint";
 
 // DOM utilities
 export { isElement, capturePointer, releasePointer } from "./dom";

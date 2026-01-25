@@ -82,16 +82,7 @@ export function useDragPoint({
       // Callback optionnel
       onDrag?.(pointIndex, clampedValue);
     },
-    [
-      component,
-      dimensions.plotArea.height,
-      dimensions.plotArea.y,
-      limits,
-      onDrag,
-      setControlPointY,
-      svgRef,
-      unscaleY,
-    ]
+    [component, limits, onDrag, setControlPointY, svgRef, unscaleY]
   );
 
   const handlePointerUp = useCallback(

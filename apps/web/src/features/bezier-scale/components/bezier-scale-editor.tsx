@@ -3,7 +3,7 @@
  * Éditeur principal assemblant tous les composants de la feature
  */
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { BezierCanvas } from "./bezier-canvas";
 import type { CanvasDimensions } from "./bezier-canvas";
 import { BezierCurvePath } from "./bezier-curve-path";
@@ -146,6 +146,19 @@ function CurveEditor({ component }: CurveEditorProps) {
 
 export function BezierScaleEditor({ className }: BezierScaleEditorProps) {
   const setSelectedPoint = useBezierScaleStore((s) => s.setSelectedPoint);
+  const colorDefinitions = useBezierScaleStore((s) => s.colorDefinitions);
+  const applyColorOrderSwap = useBezierScaleStore((s) => s.applyColorOrderSwap);
+  const colors = useGeneratedColors();
+
+  // Synchroniser le store si un swap est détecté lors du calcul des couleurs
+  useEffect(() => {
+    const currentOrder = colorDefinitions.map((d) => d.id).join(",");
+    const newOrder = colors.map((c) => c.id).join(",");
+
+    if (currentOrder !== newOrder) {
+      applyColorOrderSwap(colors.map((c) => c.id));
+    }
+  }, [colors, colorDefinitions, applyColorOrderSwap]);
 
   // Désélectionner quand on clique en dehors
   const handleEditorClick = useCallback(

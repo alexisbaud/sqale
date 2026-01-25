@@ -164,9 +164,10 @@ describe("calculateApca", () => {
     expect(contrast).toBeGreaterThan(100);
   });
 
-  it("retourne un contraste élevé pour blanc sur noir", () => {
+  it("retourne un contraste élevé (négatif) pour blanc sur noir", () => {
     const contrast = calculateApca("#ffffff", "#000000");
-    expect(contrast).toBeGreaterThan(100);
+    // Blanc sur noir = texte clair sur fond foncé = APCA négatif
+    expect(contrast).toBeLessThan(-100);
   });
 
   it("retourne un contraste nul pour couleurs identiques", () => {

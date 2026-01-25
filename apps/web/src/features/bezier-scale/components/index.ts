@@ -15,5 +15,9 @@ export { ColorItem } from "./color-item";
 export { EditableValue } from "./editable-value";
 export { EditableHex } from "./editable-hex";
 
+// APCA Constraints
+export { ApcaConstraintCell } from "./apca-constraint-cell";
+export { ApcaConstraintColumn } from "./apca-constraint-column";
+
 // Editor
 export { BezierScaleEditor } from "./bezier-scale-editor";

@@ -93,6 +93,22 @@ export interface OklchColor {
   h: number;
 }
 
+/** Résultat d'une contrainte APCA pour une couleur */
+export interface ColorConstraintStatus {
+  /** ID de la colonne */
+  columnId: ApcaColumnId;
+  /** Valeur APCA cible */
+  targetApca: number;
+  /** Valeur APCA réellement atteinte */
+  actualApca: number;
+  /** Direction du contraste */
+  isPositive: boolean;
+  /** Indique si la contrainte est satisfaite */
+  isSatisfied: boolean;
+  /** Message d'erreur si la contrainte est impossible */
+  errorMessage?: string;
+}
+
 /** Couleur générée avec toutes ses métadonnées */
 export interface GeneratedColor {
   /** Identifiant unique */
@@ -111,10 +127,63 @@ export interface GeneratedColor {
   hex: string;
   /** Contraste APCA calculé par rapport à la couleur de référence */
   apca: number;
-  /** Contraste APCA cible (si contraint) */
+  /** Contraste APCA cible (si contraint, ancien système) */
   targetApca?: number;
   /** Indique si la couleur est hors du gamut sRGB */
   isOutOfGamut: boolean;
+  /** Statut des contraintes APCA (nouveau système) */
+  constraintStatuses?: ColorConstraintStatus[];
+  /** Indique si toutes les contraintes sont satisfaites */
+  allConstraintsSatisfied?: boolean;
+  /** Segments valides pour la visualisation (où les contraintes sont satisfaites) */
+  validSegments?: ValidSegment[];
+}
+
+// =============================================================================
+// Types de contraintes APCA
+// =============================================================================
+
+/** Identifiant de colonne de contrainte (0 ou 1, max 2 colonnes) */
+export type ApcaColumnId = 0 | 1;
+
+/** Colonne de contrainte APCA avec sa couleur de référence */
+export interface ApcaConstraintColumn {
+  /** Identifiant de la colonne (0 ou 1) */
+  id: ApcaColumnId;
+  /** Couleur de référence HEX pour le calcul APCA */
+  referenceColor: string;
+}
+
+/** Contrainte APCA associée à une colonne */
+export interface ApcaConstraint {
+  /** ID de la colonne de référence */
+  columnId: ApcaColumnId;
+  /** Valeur APCA cible (0-108) */
+  targetApca: number;
+  /** Direction du contraste (true = positif, false = négatif) */
+  isPositive: boolean;
+}
+
+/** Segment de courbe où une contrainte APCA est satisfaite */
+export interface ValidSegment {
+  /** Position X de début du segment (0-1) */
+  start: number;
+  /** Position X de fin du segment (0-1) */
+  end: number;
+}
+
+/** Résultat de la résolution d'une contrainte X */
+export interface XConstraintResult {
+  /** Position X résolue (0-1) */
+  x: number;
+  /** APCA réellement atteint pour chaque colonne */
+  actualApca: [number | null, number | null];
+  /** Indique si la contrainte est satisfaite */
+  isSatisfied: boolean;
+  /** Message d'erreur si la contrainte est impossible */
+  errorMessage?: string;
+  /** Segments valides pour la visualisation (où les contraintes sont satisfaites) */
+  validSegments?: ValidSegment[];
 }
 
 // =============================================================================
@@ -129,8 +198,10 @@ export interface ColorDefinition {
   name: string;
   /** Type de point */
   pointType: "control" | "sample" | "constrained";
-  /** Contraste APCA cible (si contraint) */
+  /** Contraste APCA cible (ancien système, déprécié) */
   targetApca?: number;
+  /** Contraintes APCA par colonne (nouveau système, max 2) */
+  apcaConstraints?: ApcaConstraint[];
 }
 
 /** État global de l'éditeur de courbes */
@@ -139,10 +210,12 @@ export interface BezierScaleState {
   curves: CurveSet;
   /** Définitions des couleurs */
   colorDefinitions: ColorDefinition[];
-  /** Couleur de référence HEX pour le calcul APCA */
+  /** Couleur de référence HEX pour le calcul APCA (ancien système) */
   referenceColor: string;
   /** Index du point sélectionné (null si aucun) */
   selectedPointIndex: number | null;
+  /** Colonnes de contraintes APCA (max 2) */
+  apcaConstraintColumns: [ApcaConstraintColumn | null, ApcaConstraintColumn | null];
 }
 
 // =============================================================================

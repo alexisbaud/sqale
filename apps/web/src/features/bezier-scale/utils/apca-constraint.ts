@@ -78,9 +78,9 @@ export function findLForApca(options: FindLForApcaOptions): ApcaConstraintResult
   // L'APCA est monotone décroissant par rapport à L pour une référence claire
   // L'APCA est monotone croissant par rapport à L pour une référence sombre
 
-  // Calculer l'APCA aux limites
-  const apcaAtLMin = calculateApcaFromOklch({ l: L_MIN, c, h }, referenceColor);
-  const apcaAtLMax = calculateApcaFromOklch({ l: L_MAX, c, h }, referenceColor);
+  // Calculer l'APCA aux limites (valeur absolue car l'ancien système ne gère que les cibles positives)
+  const apcaAtLMin = Math.abs(calculateApcaFromOklch({ l: L_MIN, c, h }, referenceColor));
+  const apcaAtLMax = Math.abs(calculateApcaFromOklch({ l: L_MAX, c, h }, referenceColor));
 
   // Vérifier si la cible est atteignable
   const minApca = Math.min(apcaAtLMin, apcaAtLMax);
@@ -112,7 +112,7 @@ export function findLForApca(options: FindLForApcaOptions): ApcaConstraintResult
   let low = L_MIN;
   let high = L_MAX;
   let bestL = (low + high) / 2;
-  let bestApca = calculateApcaFromOklch({ l: bestL, c, h }, referenceColor);
+  let bestApca = Math.abs(calculateApcaFromOklch({ l: bestL, c, h }, referenceColor));
   let bestDiff = Math.abs(bestApca - targetApca);
 
   // Déterminer la direction de la monotonie
@@ -120,7 +120,7 @@ export function findLForApca(options: FindLForApcaOptions): ApcaConstraintResult
 
   for (let i = 0; i < maxIterations; i++) {
     const mid = (low + high) / 2;
-    const apca = calculateApcaFromOklch({ l: mid, c, h }, referenceColor);
+    const apca = Math.abs(calculateApcaFromOklch({ l: mid, c, h }, referenceColor));
     const diff = Math.abs(apca - targetApca);
 
     if (diff < bestDiff) {
@@ -215,8 +215,8 @@ export function isApcaReachable(
   h: number,
   referenceColor: string
 ): boolean {
-  const apcaAtLMin = calculateApcaFromOklch({ l: L_MIN, c, h }, referenceColor);
-  const apcaAtLMax = calculateApcaFromOklch({ l: L_MAX, c, h }, referenceColor);
+  const apcaAtLMin = Math.abs(calculateApcaFromOklch({ l: L_MIN, c, h }, referenceColor));
+  const apcaAtLMax = Math.abs(calculateApcaFromOklch({ l: L_MAX, c, h }, referenceColor));
 
   const minApca = Math.min(apcaAtLMin, apcaAtLMax);
   const maxApca = Math.max(apcaAtLMin, apcaAtLMax);
@@ -232,8 +232,8 @@ export function getApcaRange(
   h: number,
   referenceColor: string
 ): { min: number; max: number } {
-  const apcaAtLMin = calculateApcaFromOklch({ l: L_MIN, c, h }, referenceColor);
-  const apcaAtLMax = calculateApcaFromOklch({ l: L_MAX, c, h }, referenceColor);
+  const apcaAtLMin = Math.abs(calculateApcaFromOklch({ l: L_MIN, c, h }, referenceColor));
+  const apcaAtLMax = Math.abs(calculateApcaFromOklch({ l: L_MAX, c, h }, referenceColor));
 
   return {
     min: Math.min(apcaAtLMin, apcaAtLMax),

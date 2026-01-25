@@ -18,9 +18,8 @@ Documentation de l'application frontend React.
 apps/web/
 ├── src/
 │   ├── components/
-│   │   ├── ui/              # Design System (Button, Input, etc.)
-│   │   ├── features/        # Composants métier par feature
-│   │   └── layouts/         # Layouts de pages
+│   │   └── ui/              # Design System (Button, Input, etc.)
+│   ├── features/            # Features métier (bezier-scale, etc.)
 │   ├── lib/
 │   │   └── utils.ts         # Utilitaires (cn, etc.)
 │   ├── styles/

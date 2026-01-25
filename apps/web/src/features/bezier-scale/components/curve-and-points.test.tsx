@@ -167,9 +167,9 @@ describe("ControlPointDisplay", () => {
       </SvgWrapper>
     );
 
-    // 2 lignes pour les 2 poignées (point intermédiaire)
+    // 4 lignes pour les 2 poignées (2 lignes par poignée : invisible + visible)
     const lines = container.querySelectorAll("line");
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(4);
 
     // 2 cercles pour les poignées
     const circles = container.querySelectorAll("circle");

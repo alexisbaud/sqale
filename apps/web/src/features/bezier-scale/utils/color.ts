@@ -221,9 +221,12 @@ export function calculateApca(
     const contrast = calcAPCA(fgHex, bgHex);
 
     // calcAPCA retourne un nombre ou une chaîne selon la version
+    // On garde la valeur signée pour les contraintes:
+    // - Positif = texte foncé sur fond clair
+    // - Négatif = texte clair sur fond foncé
     const numericContrast = typeof contrast === "string" ? parseFloat(contrast) : contrast;
 
-    return Math.abs(numericContrast);
+    return numericContrast;
   } catch (error) {
     logger.warn("APCA calculation failed", {
       foreground,

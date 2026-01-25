@@ -707,3 +707,113 @@ describe("Génération de couleurs avec contraintes APCA", () => {
     expect(sampleColor?.targetApca).toBeUndefined();
   });
 });
+
+// =============================================================================
+// Tests: Contraintes X et Swap avec points de contrôle intermédiaires
+// =============================================================================
+
+describe("Contraintes X et Swap", () => {
+  it("trie les couleurs par X croissant après résolution des contraintes", () => {
+    const { addConstraintColumn, setApcaXConstraint, colorDefinitions } =
+      useBezierScaleStore.getState();
+
+    // Ajouter une colonne de contraintes
+    addConstraintColumn("#FFFFFF");
+
+    // Définir une contrainte sur le point à l'index 3 (sample)
+    // avec une valeur APCA qui devrait le déplacer vers la gauche
+    const colorId = colorDefinitions[3]?.id;
+    if (colorId) {
+      setApcaXConstraint(colorId, 0, 90, true);
+    }
+
+    const colors = useBezierScaleStore.getState().getGeneratedColors();
+
+    // Vérifier que les couleurs sont triées par X croissant
+    for (let i = 1; i < colors.length; i++) {
+      expect(colors[i]!.x).toBeGreaterThanOrEqual(colors[i - 1]!.x);
+    }
+  });
+
+  it("ajuste les X des points de contrôle intermédiaires après un swap", () => {
+    // Setup: créer un point de contrôle intermédiaire
+    const { promoteToControlPoint, addConstraintColumn, setApcaXConstraint } =
+      useBezierScaleStore.getState();
+
+    // Promouvoir le point à l'index 2 en point de contrôle
+    promoteToControlPoint(2);
+
+    let state = useBezierScaleStore.getState();
+    expect(state.colorDefinitions[2]?.pointType).toBe("control");
+
+    // Ajouter une colonne de contraintes avec une couleur de référence
+    addConstraintColumn("#FFFFFF");
+
+    // Définir une contrainte sur le point après le point de contrôle
+    // avec une valeur APCA élevée qui devrait le déplacer vers la gauche
+    // (les APCA élevées correspondent aux couleurs sombres, donc X plus grand)
+    state = useBezierScaleStore.getState();
+    const targetColorId = state.colorDefinitions[3]?.id;
+
+    if (targetColorId) {
+      // Contrainte APCA 95 = très sombre = proche de X=1
+      // Le point à l'index 3 (X initial ~0.75) devrait rester à droite
+      // Essayons une contrainte faible pour le pousser vers la gauche
+      setApcaXConstraint(targetColorId, 0, 20, true);
+    }
+
+    const colors = useBezierScaleStore.getState().getGeneratedColors();
+
+    // Vérifier que toutes les couleurs sont triées par X croissant
+    for (let i = 1; i < colors.length; i++) {
+      expect(colors[i]!.x).toBeGreaterThanOrEqual(colors[i - 1]!.x);
+    }
+  });
+
+  it("redistribue les samples entre les points fixes après résolution", () => {
+    const { addConstraintColumn, setApcaXConstraint, colorDefinitions } =
+      useBezierScaleStore.getState();
+
+    // Ajouter une colonne
+    addConstraintColumn("#FFFFFF");
+
+    // Définir une contrainte sur un point
+    const colorId = colorDefinitions[2]?.id;
+    if (colorId) {
+      setApcaXConstraint(colorId, 0, 60, true);
+    }
+
+    const colors = useBezierScaleStore.getState().getGeneratedColors();
+
+    // Les samples non contraints devraient être répartis uniformément
+    // entre les points fixes (control + constrained)
+    const samples = colors.filter((c) => c.pointType === "sample");
+
+    // Les samples devraient avoir des positions X distinctes et ordonnées
+    for (let i = 1; i < samples.length; i++) {
+      expect(samples[i]!.x).toBeGreaterThan(samples[i - 1]!.x);
+    }
+  });
+
+  it("les premier et dernier points restent à X=0 et X=1", () => {
+    const { addConstraintColumn, setApcaXConstraint, colorDefinitions } =
+      useBezierScaleStore.getState();
+
+    addConstraintColumn("#FFFFFF");
+
+    // Définir des contraintes sur plusieurs points
+    const colorId1 = colorDefinitions[1]?.id;
+    const colorId2 = colorDefinitions[2]?.id;
+
+    if (colorId1) setApcaXConstraint(colorId1, 0, 30, true);
+    if (colorId2) setApcaXConstraint(colorId2, 0, 70, true);
+
+    const colors = useBezierScaleStore.getState().getGeneratedColors();
+
+    // Premier point toujours à X=0
+    expect(colors[0]!.x).toBe(0);
+
+    // Dernier point toujours à X=1
+    expect(colors[colors.length - 1]!.x).toBe(1);
+  });
+});

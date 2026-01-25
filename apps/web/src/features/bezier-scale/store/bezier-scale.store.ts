@@ -13,15 +13,21 @@ import type {
   GeneratedColor,
   CurveSet,
   BezierHandle,
+  ApcaColumnId,
+  ApcaConstraintColumn,
+  ApcaConstraint,
 } from "../types";
 import {
   DEFAULT_CURVES,
   DEFAULT_COLOR_DEFINITIONS,
   DEFAULT_REFERENCE_COLOR,
+  DEFAULT_APCA_CONSTRAINT_COLUMNS,
   COMPONENT_LIMITS,
   MIN_COLORS,
   MAX_COLORS,
   MAX_CONTROL_POINTS,
+  MAX_CONSTRAINTS_PER_COLOR,
+  APCA_RANGE,
   DEFAULT_HANDLE_LENGTH,
 } from "../constants";
 import {
@@ -32,47 +38,240 @@ import {
 } from "../utils/bezier";
 import { generateColorAtX, calculateApcaFromOklch, oklchToHex, isInGamut } from "../utils/color";
 import { findLForApca } from "../utils/apca-constraint";
+import { resolveXConstraintsWithSegments, getApcaAtX } from "../utils/apca-x-constraint";
+import { APCA_CONSTRAINT_TOLERANCE } from "../constants";
+import type { ColorConstraintStatus, XConstraintResult } from "../types";
 
 // =============================================================================
 // Helpers
 // =============================================================================
 
 /**
+ * Structure intermédiaire pour la résolution des contraintes
+ */
+interface ResolvedColorInfo {
+  colorDef: ColorDefinition;
+  originalIndex: number;
+  resolvedX: number;
+  isFixed: boolean; // true si control ou contraint
+  constraintResult?: XConstraintResult;
+}
+
+/**
+ * Redistribue les samples entre les points fixes
+ * Les points fixes sont les points de contrôle et les points contraints avec X résolu
+ */
+function redistributeSamples(colors: ResolvedColorInfo[]): void {
+  // Identifier les points fixes (triés par X)
+  const fixedPoints = colors.filter((c) => c.isFixed).sort((a, b) => a.resolvedX - b.resolvedX);
+
+  if (fixedPoints.length < 2) return;
+
+  // Pour chaque segment entre deux points fixes
+  for (let i = 0; i < fixedPoints.length - 1; i++) {
+    const startFixed = fixedPoints[i]!;
+    const endFixed = fixedPoints[i + 1]!;
+
+    // Trouver les samples entre ces deux points (par index original)
+    const samplesInSegment = colors.filter(
+      (c) =>
+        !c.isFixed &&
+        c.originalIndex > startFixed.originalIndex &&
+        c.originalIndex < endFixed.originalIndex
+    );
+
+    if (samplesInSegment.length === 0) continue;
+
+    // Redistribuer uniformément
+    const startX = startFixed.resolvedX;
+    const endX = endFixed.resolvedX;
+    const step = (endX - startX) / (samplesInSegment.length + 1);
+
+    // Trier les samples par index original pour préserver l'ordre
+    samplesInSegment.sort((a, b) => a.originalIndex - b.originalIndex);
+
+    for (let j = 0; j < samplesInSegment.length; j++) {
+      samplesInSegment[j]!.resolvedX = startX + step * (j + 1);
+    }
+  }
+}
+
+/**
+ * Recalcule les X des points de contrôle intermédiaires après un swap
+ * Les points de contrôle aux extrémités (premier et dernier) gardent X=0 et X=1
+ * Les points de contrôle intermédiaires ont leur X recalculé selon leur nouvel index
+ *
+ * @param sortedColors - Les couleurs triées par X croissant
+ * @returns true si des points de contrôle ont été ajustés
+ */
+function adjustIntermediateControlPointsAfterSwap(sortedColors: ResolvedColorInfo[]): boolean {
+  const totalColors = sortedColors.length;
+  let hasAdjustments = false;
+
+  // Identifier les points de contrôle et leurs positions dans la liste triée
+  for (let newIndex = 0; newIndex < sortedColors.length; newIndex++) {
+    const color = sortedColors[newIndex]!;
+
+    // Ne traiter que les points de contrôle
+    if (color.colorDef.pointType !== "control") continue;
+
+    // Point de contrôle (extrémité ou intermédiaire) : calculer le X uniforme selon le nouvel index
+    const uniformX = newIndex / (totalColors - 1);
+
+    // Toujours ajuster si la position actuelle diffère de la position uniforme théorique
+    if (Math.abs(color.resolvedX - uniformX) > 0.0001) {
+      color.resolvedX = uniformX;
+      hasAdjustments = true;
+    }
+  }
+
+  return hasAdjustments;
+}
+
+/**
  * Génère les couleurs à partir de l'état du store
  * Fonction pure extraite pour éviter la duplication entre getGeneratedColors et useGeneratedColors
+ *
+ * Gère deux systèmes de contraintes :
+ * 1. Ancien système (targetApca) : ajuste L pour atteindre l'APCA cible
+ * 2. Nouveau système (apcaConstraints) : ajuste X pour trouver où la couleur naturelle donne l'APCA cible
+ *
+ * Fonctionnalités :
+ * - Résolution des contraintes X
+ * - Swap automatique (tri par X croissant)
+ * - Redistribution des samples entre les points fixes
+ * - Stockage du statut des contraintes (satisfait/erreur)
  */
 function computeGeneratedColors(
   curves: CurveSet,
   colorDefinitions: ColorDefinition[],
-  referenceColor: string
+  referenceColor: string,
+  apcaConstraintColumns: [ApcaConstraintColumn | null, ApcaConstraintColumn | null] = [null, null]
 ): GeneratedColor[] {
-  const positions = calculateColorPositions(colorDefinitions);
+  const basePositions = calculateColorPositions(colorDefinitions);
 
-  return colorDefinitions.map((colorDef, index): GeneratedColor => {
-    const x = positions[index] ?? 0;
+  // Phase 1: Résoudre les contraintes X et collecter les informations
+  const resolvedColors: ResolvedColorInfo[] = [];
+
+  for (let index = 0; index < colorDefinitions.length; index++) {
+    const colorDef = colorDefinitions[index];
+    if (!colorDef) continue;
+
+    const baseX = basePositions[index] ?? 0;
+    let resolvedX = baseX;
+    let isFixed = colorDef.pointType === "control";
+    let constraintResult: XConstraintResult | undefined;
+
+    // Si le point a des contraintes X (nouveau système)
+    if (
+      colorDef.apcaConstraints &&
+      colorDef.apcaConstraints.length > 0 &&
+      colorDef.pointType !== "control"
+    ) {
+      constraintResult = resolveXConstraintsWithSegments(
+        curves,
+        colorDef.apcaConstraints,
+        apcaConstraintColumns,
+        baseX
+      );
+      resolvedX = constraintResult.x;
+      isFixed = true; // Les points contraints deviennent fixes
+    }
+
+    resolvedColors.push({
+      colorDef,
+      originalIndex: index,
+      resolvedX,
+      isFixed,
+      constraintResult,
+    });
+  }
+
+  // Phase 2: Redistribuer les samples entre les points fixes
+  redistributeSamples(resolvedColors);
+
+  // Phase 3: Trier par X croissant (swap)
+  resolvedColors.sort((a, b) => a.resolvedX - b.resolvedX);
+
+  // Phase 4: Ajuster les X des points de contrôle intermédiaires après le swap
+  // Si un point contraint a croisé un point de contrôle intermédiaire,
+  // ce dernier doit avoir son X recalculé selon son nouvel index
+  const hasControlPointAdjustments = adjustIntermediateControlPointsAfterSwap(resolvedColors);
+
+  // Si des points de contrôle ont été ajustés, re-trier et re-redistribuer
+  if (hasControlPointAdjustments) {
+    resolvedColors.sort((a, b) => a.resolvedX - b.resolvedX);
+    redistributeSamples(resolvedColors);
+  }
+
+  // Phase 5: Générer les couleurs avec leur nouvel index
+  return resolvedColors.map((resolved, newIndex): GeneratedColor => {
+    const { colorDef, resolvedX: x, constraintResult } = resolved;
 
     // Obtenir les valeurs C et H depuis les courbes
     const c = getYAtX(curves.C, x);
     const h = getYAtX(curves.H, x);
 
-    // Si le point est contraint, calculer le L pour atteindre l'APCA cible
-    if (colorDef.pointType === "constrained" && colorDef.targetApca !== undefined) {
-      const constraintResult = findLForApca({
+    // Calculer le statut des contraintes
+    let constraintStatuses: ColorConstraintStatus[] | undefined;
+    let allConstraintsSatisfied: boolean | undefined;
+
+    if (colorDef.apcaConstraints && colorDef.apcaConstraints.length > 0 && constraintResult) {
+      constraintStatuses = colorDef.apcaConstraints.map((constraint) => {
+        const column = apcaConstraintColumns[constraint.columnId];
+        const actualApca = column ? getApcaAtX(curves, x, column.referenceColor) : 0;
+
+        // Nouvelle logique basée sur les segments (inégalité, pas égalité)
+        // Pour une contrainte positive (+20) : satisfaite si actualApca >= 20
+        // Pour une contrainte négative (-20) : satisfaite si actualApca <= -20
+        const isSatisfied = constraint.isPositive
+          ? actualApca >= constraint.targetApca - APCA_CONSTRAINT_TOLERANCE
+          : actualApca <= -constraint.targetApca + APCA_CONSTRAINT_TOLERANCE;
+
+        // Calcul de l'erreur pour l'affichage
+        const targetWithSign = constraint.isPositive
+          ? `+${constraint.targetApca}`
+          : `-${constraint.targetApca}`;
+        const comparison = constraint.isPositive ? "≥" : "≤";
+
+        return {
+          columnId: constraint.columnId,
+          targetApca: constraint.targetApca,
+          actualApca,
+          isPositive: constraint.isPositive,
+          isSatisfied,
+          errorMessage: isSatisfied
+            ? undefined
+            : `APCA ${actualApca.toFixed(1)} doit être ${comparison} ${targetWithSign}`,
+        };
+      });
+
+      allConstraintsSatisfied = constraintStatuses.every((s) => s.isSatisfied);
+    }
+
+    // Ancien système : Si le point est contraint par targetApca, calculer le L
+    if (
+      colorDef.pointType === "constrained" &&
+      colorDef.targetApca !== undefined &&
+      (!colorDef.apcaConstraints || colorDef.apcaConstraints.length === 0)
+    ) {
+      const legacyConstraintResult = findLForApca({
         targetApca: colorDef.targetApca,
         c,
         h,
         referenceColor,
       });
 
-      const constrainedL = constraintResult.l;
+      const constrainedL = legacyConstraintResult.l;
       const constrainedOklch = { l: constrainedL, c, h };
       const constrainedHex = oklchToHex(constrainedL, c, h) ?? "#000000";
-      const constrainedApca = calculateApcaFromOklch(constrainedOklch, referenceColor);
+      // Pour l'affichage, on utilise la valeur absolue
+      const constrainedApca = Math.abs(calculateApcaFromOklch(constrainedOklch, referenceColor));
 
       return {
         id: colorDef.id,
         name: colorDef.name,
-        index,
+        index: newIndex,
         pointType: colorDef.pointType,
         x,
         oklch: constrainedOklch,
@@ -83,7 +282,8 @@ function computeGeneratedColors(
       };
     }
 
-    // Pour les autres points, utiliser la valeur L de la courbe
+    // Pour les autres points (sample, control, ou nouveau système contraint)
+    // Utiliser la valeur L de la courbe à la position X résolue
     const colorData = generateColorAtX(
       x,
       (xVal) => getYAtX(curves.L, xVal),
@@ -91,12 +291,13 @@ function computeGeneratedColors(
       (xVal) => getYAtX(curves.H, xVal)
     );
 
-    const apca = calculateApcaFromOklch(colorData.oklch, referenceColor);
+    // Pour l'affichage, on utilise la valeur absolue
+    const apca = Math.abs(calculateApcaFromOklch(colorData.oklch, referenceColor));
 
     return {
       id: colorDef.id,
       name: colorDef.name,
-      index,
+      index: newIndex,
       pointType: colorDef.pointType,
       x,
       oklch: colorData.oklch,
@@ -104,6 +305,9 @@ function computeGeneratedColors(
       apca,
       targetApca: colorDef.targetApca,
       isOutOfGamut: colorData.isOutOfGamut,
+      constraintStatuses,
+      allConstraintsSatisfied,
+      validSegments: constraintResult?.validSegments,
     };
   });
 }
@@ -134,16 +338,33 @@ interface BezierScaleActions {
   removeColor: (index: number) => void;
   setColorName: (index: number, name: string) => void;
 
-  // Couleur de référence APCA
+  // Couleur de référence APCA (ancien système)
   setReferenceColor: (hex: string) => void;
 
-  // Contraintes APCA
+  // Contraintes APCA (ancien système - ajuste L)
   setApcaConstraint: (colorIndex: number, targetApca: number) => void;
   removeApcaConstraint: (colorIndex: number) => void;
+
+  // Colonnes de contraintes APCA (nouveau système - ajuste X)
+  addConstraintColumn: (referenceColor: string) => void;
+  removeConstraintColumn: (columnId: ApcaColumnId) => void;
+  setConstraintColumnReferenceColor: (columnId: ApcaColumnId, hex: string) => void;
+
+  // Contraintes APCA par colonne (nouveau système)
+  setApcaXConstraint: (
+    colorId: string,
+    columnId: ApcaColumnId,
+    targetApca: number,
+    isPositive: boolean
+  ) => void;
+  removeApcaXConstraint: (colorId: string, columnId: ApcaColumnId) => void;
 
   // Transformation en point de contrôle
   promoteToControlPoint: (colorIndex: number) => void;
   demoteFromControlPoint: (colorIndex: number) => void;
+
+  // Synchronisation après swap
+  applyColorOrderSwap: (newIds: string[]) => void;
 
   // Sélection
   setSelectedPoint: (index: number | null) => void;
@@ -255,6 +476,7 @@ const initialState: BezierScaleState = {
   colorDefinitions: [...DEFAULT_COLOR_DEFINITIONS],
   referenceColor: DEFAULT_REFERENCE_COLOR,
   selectedPointIndex: null,
+  apcaConstraintColumns: [...DEFAULT_APCA_CONSTRAINT_COLUMNS],
 };
 
 // =============================================================================
@@ -591,6 +813,162 @@ export const useBezierScaleStore = create<BezierScaleStore>((set, get) => ({
   },
 
   // ===========================================================================
+  // Actions: Colonnes de contraintes APCA (nouveau système)
+  // ===========================================================================
+
+  addConstraintColumn: (referenceColor) => {
+    set((state) => {
+      const [col0, col1] = state.apcaConstraintColumns;
+
+      // Trouver le premier slot disponible
+      if (!col0) {
+        return {
+          apcaConstraintColumns: [{ id: 0, referenceColor }, col1] as [
+            ApcaConstraintColumn | null,
+            ApcaConstraintColumn | null,
+          ],
+        };
+      }
+
+      if (!col1) {
+        return {
+          apcaConstraintColumns: [col0, { id: 1, referenceColor }] as [
+            ApcaConstraintColumn | null,
+            ApcaConstraintColumn | null,
+          ],
+        };
+      }
+
+      // Toutes les colonnes sont utilisées
+      return state;
+    });
+  },
+
+  removeConstraintColumn: (columnId) => {
+    set((state) => {
+      const newColumns = [...state.apcaConstraintColumns] as [
+        ApcaConstraintColumn | null,
+        ApcaConstraintColumn | null,
+      ];
+      newColumns[columnId] = null;
+
+      // Supprimer aussi les contraintes associées à cette colonne
+      const colorDefinitions = state.colorDefinitions.map((colorDef) => {
+        if (!colorDef.apcaConstraints) return colorDef;
+
+        const filteredConstraints = colorDef.apcaConstraints.filter((c) => c.columnId !== columnId);
+
+        if (filteredConstraints.length === 0) {
+          const { apcaConstraints: _, ...rest } = colorDef;
+          // Si plus de contraintes, redevenir sample (sauf si c'est un control)
+          if (colorDef.pointType === "constrained") {
+            return { ...rest, pointType: "sample" as const };
+          }
+          return rest;
+        }
+
+        return { ...colorDef, apcaConstraints: filteredConstraints };
+      });
+
+      return { apcaConstraintColumns: newColumns, colorDefinitions };
+    });
+  },
+
+  setConstraintColumnReferenceColor: (columnId, hex) => {
+    set((state) => {
+      const column = state.apcaConstraintColumns[columnId];
+      if (!column) return state;
+
+      const newColumns = [...state.apcaConstraintColumns] as [
+        ApcaConstraintColumn | null,
+        ApcaConstraintColumn | null,
+      ];
+      newColumns[columnId] = { ...column, referenceColor: hex };
+
+      return { apcaConstraintColumns: newColumns };
+    });
+  },
+
+  // ===========================================================================
+  // Actions: Contraintes APCA par colonne (nouveau système)
+  // ===========================================================================
+
+  setApcaXConstraint: (colorId, columnId, targetApca, isPositive) => {
+    set((state) => {
+      // Vérifier que la colonne existe
+      if (!state.apcaConstraintColumns[columnId]) return state;
+
+      // Valider la valeur APCA
+      if (targetApca < APCA_RANGE.min || targetApca > APCA_RANGE.max) return state;
+
+      const colorDefinitions = state.colorDefinitions.map((colorDef) => {
+        if (colorDef.id !== colorId) return colorDef;
+
+        // Un point de contrôle ne peut pas avoir de contrainte X
+        if (colorDef.pointType === "control") return colorDef;
+
+        // Créer ou mettre à jour les contraintes
+        const existingConstraints = colorDef.apcaConstraints ?? [];
+
+        // Vérifier si on a déjà une contrainte pour cette colonne
+        const existingIndex = existingConstraints.findIndex((c) => c.columnId === columnId);
+
+        const newConstraint: ApcaConstraint = {
+          columnId,
+          targetApca,
+          isPositive,
+        };
+
+        let newConstraints: ApcaConstraint[];
+
+        if (existingIndex >= 0) {
+          // Mettre à jour la contrainte existante
+          newConstraints = [...existingConstraints];
+          newConstraints[existingIndex] = newConstraint;
+        } else {
+          // Ajouter une nouvelle contrainte (max 2)
+          if (existingConstraints.length >= MAX_CONSTRAINTS_PER_COLOR) {
+            return colorDef;
+          }
+          newConstraints = [...existingConstraints, newConstraint];
+        }
+
+        return {
+          ...colorDef,
+          pointType: "constrained" as const,
+          apcaConstraints: newConstraints,
+        };
+      });
+
+      return { colorDefinitions };
+    });
+  },
+
+  removeApcaXConstraint: (colorId, columnId) => {
+    set((state) => {
+      const colorDefinitions = state.colorDefinitions.map((colorDef) => {
+        if (colorDef.id !== colorId) return colorDef;
+        if (!colorDef.apcaConstraints) return colorDef;
+
+        const filteredConstraints = colorDef.apcaConstraints.filter((c) => c.columnId !== columnId);
+
+        if (filteredConstraints.length === 0) {
+          const { apcaConstraints: _, targetApca: __, ...rest } = colorDef;
+          // Si plus de contraintes, redevenir sample (sauf si c'est un control)
+          if (colorDef.pointType === "constrained") {
+            return { ...rest, pointType: "sample" as const };
+          }
+          return rest;
+        }
+
+        return { ...colorDef, apcaConstraints: filteredConstraints };
+      });
+
+      return { colorDefinitions };
+    });
+  },
+
+  // ===========================================================================
   // Actions: Transformation en point de contrôle
   // ===========================================================================
 
@@ -700,6 +1078,35 @@ export const useBezierScaleStore = create<BezierScaleStore>((set, get) => ({
     });
   },
 
+  applyColorOrderSwap: (newIds) => {
+    set((state) => {
+      const currentIds = state.colorDefinitions.map((d) => d.id);
+      if (JSON.stringify(currentIds) === JSON.stringify(newIds)) {
+        return state;
+      }
+
+      // Réordonner colorDefinitions
+      const newColorDefinitions = newIds
+        .map((id) => state.colorDefinitions.find((d) => d.id === id))
+        .filter((d): d is ColorDefinition => !!d);
+
+      // Recalculer les noms pour correspondre au nouvel index (si c'est un nom par défaut)
+      newColorDefinitions.forEach((color, index) => {
+        if (color.pointType !== "control" && !color.name.match(/^[0-9]+$/)) {
+          // Garder les noms personnalisés
+        } else {
+          color.name = formatColorName(index);
+        }
+      });
+
+      // Synchroniser les positions X des points de contrôle dans les courbes
+      const positions = calculateColorPositions(newColorDefinitions);
+      const curves = syncControlPointPositions(state.curves, newColorDefinitions, positions);
+
+      return { colorDefinitions: newColorDefinitions, curves };
+    });
+  },
+
   // ===========================================================================
   // Actions: Sélection
   // ===========================================================================
@@ -717,6 +1124,7 @@ export const useBezierScaleStore = create<BezierScaleStore>((set, get) => ({
       ...initialState,
       curves: cloneCurves(DEFAULT_CURVES),
       colorDefinitions: [...DEFAULT_COLOR_DEFINITIONS],
+      apcaConstraintColumns: [...DEFAULT_APCA_CONSTRAINT_COLUMNS],
     });
   },
 
@@ -726,7 +1134,12 @@ export const useBezierScaleStore = create<BezierScaleStore>((set, get) => ({
 
   getGeneratedColors: () => {
     const state = get();
-    return computeGeneratedColors(state.curves, state.colorDefinitions, state.referenceColor);
+    return computeGeneratedColors(
+      state.curves,
+      state.colorDefinitions,
+      state.referenceColor,
+      state.apcaConstraintColumns
+    );
   },
 
   getControlPointIndices: () => {
@@ -750,10 +1163,11 @@ export function useGeneratedColors(): GeneratedColor[] {
   const curves = useBezierScaleStore((state) => state.curves);
   const colorDefinitions = useBezierScaleStore((state) => state.colorDefinitions);
   const referenceColor = useBezierScaleStore((state) => state.referenceColor);
+  const apcaConstraintColumns = useBezierScaleStore((state) => state.apcaConstraintColumns);
 
   return useMemo(
-    () => computeGeneratedColors(curves, colorDefinitions, referenceColor),
-    [curves, colorDefinitions, referenceColor]
+    () => computeGeneratedColors(curves, colorDefinitions, referenceColor, apcaConstraintColumns),
+    [curves, colorDefinitions, referenceColor, apcaConstraintColumns]
   );
 }
 
@@ -763,3 +1177,8 @@ export const useReferenceColor = (): string => useBezierScaleStore((state) => st
 
 export const useSelectedPointIndex = (): number | null =>
   useBezierScaleStore((state) => state.selectedPointIndex);
+
+export const useApcaConstraintColumns = (): [
+  ApcaConstraintColumn | null,
+  ApcaConstraintColumn | null,
+] => useBezierScaleStore((state) => state.apcaConstraintColumns);
